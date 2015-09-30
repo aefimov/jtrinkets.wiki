@@ -1,0 +1,94 @@
+The JniClassLoader support loading of JNI libraries from packed JAR archive. The JAR archive may contains libraries for different operating systems. It also must have META-INF/MANIFEST.MF file inside with set of entries for each binary file:
+```
+Manifest-Version: 1.0
+
+Name: windows/JNIHelloWorld.dll
+Platform: Windows
+
+Name: windows/depended.dll
+Platform: Windows
+
+Name: linux/libJNIHelloWorld.so
+Platform: Linux
+
+Name: linux/libJNIHelloWorld.jnilib
+Platform: Mac
+```
+Everyone entry has special attribute — **Platform** which determinate target operating system for this binary library file. It will be unpacked only on correct platform. The platform is matching to JVM system property — os.name, by 'contains' condition. Here is piece of code from module:
+```
+  String platform = attributes.getValue("Platform");
+  if (platform != null && System.getProperty("os.name", "").toLowerCase().contains(platform.toLowerCase())) {
+     // Unpack here
+  }
+
+```
+
+The binary files will unpacked to temporary folder specified in JNIBundleLoader constructor and then loaded from this folder correctly to JVM.
+
+Ok, how to basicaly link JNI library in java? The answer is here:
+```
+public class MyJniTest {
+   public static void main(String[] argv) {
+      System.loadLibrary("JNIHelloWorld");
+      
+      // ...
+   }
+}
+```
+
+This code will requered that your library is placed to PATH of JVM executable. Instead of, it will not be loaded successful.
+
+With bundle loader you may not care about it, and follow code will work ok:
+```
+public class TestJNIHelloWorld extends TestCase {
+    public void testLoadingJNI() throws IllegalAccessException, InstantiationException {
+        String userHome = System.getProperty("user.home");
+        File librariesDir = new File(userHome, ".jni_cache");
+
+        JNIBundleLoader bundleLoader = new JNIBundleLoader(librariesDir);
+        JNIHelloWorld jniHelloWorld = bundleLoader.newJNI(JNIHelloWorldImpl.class);
+        jniHelloWorld.sayHello("Hello JNI World!");
+    }
+}
+```
+
+How it possible? Simple. JNI bundle loader predefine implementation class of JNI by loading it via special classloader, and deploy automaticaly all required libraryes into cache directory. Look on two classes:
+
+JNIHelloWorld.java:
+```
+package org.trinkets.util.jni;
+
+public interface JNIHelloWorld {
+    public void sayHello(String hello);
+}
+```
+
+And implementation (JNIHelloWorldImpl.java):
+```
+package org.trinkets.util.jni;
+
+import org.trinkets.util.jni.annotations.JNIBundle;
+import org.trinkets.util.jni.annotations.JNILibrary;
+
+@JNILibrary("JNIHelloWorld")
+@JNIBundle("JNIHelloWorldBundle.jar")
+public final class JNIHelloWorldImpl implements JNIHelloWorld {
+    /**
+     * Here is public wrapper to native method.
+     *
+     * @param hello Hello string
+     */
+    public void sayHello(String hello) {
+        sayHello0(hello);
+    }
+
+    /**
+     * Here is native method
+     *
+     * @param hello Hello string
+     */
+    private native void sayHello0(String hello);
+}
+```
+
+The annotation @JNILibrary is used to delegate call System.loadLibrary to bundle loader, and annotation @JNIBundle is used to define bundles needed to be deployed before class and library was loaded.
